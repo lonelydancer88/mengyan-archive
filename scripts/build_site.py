@@ -247,6 +247,12 @@ header p{color:var(--muted);margin:0 0 22px;font-size:14px}
 .stats span{font-size:12px;color:var(--muted)}
 #q{width:100%;padding:12px 16px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:15px;color:var(--ink);outline:none}
 #q:focus{border-color:var(--accent)}
+.resume{display:flex;align-items:center;gap:12px;margin:14px 0 0;padding:11px 16px;background:#f1f0ea;border:1px solid var(--line);border-radius:8px;font-size:13px}
+.resume a{flex:1;color:var(--ink);text-decoration:none;font-weight:600;line-height:1.5}
+.resume a:hover{color:var(--accent)}
+.resume .pct{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.resume button{background:none;border:0;color:var(--muted);font-size:12px;cursor:pointer;padding:4px;white-space:nowrap}
+.resume button:hover{color:var(--accent)}
 h2.year{font-size:14px;font-weight:600;color:var(--muted);margin:32px 0 8px;letter-spacing:.08em}
 h2.year span{font-weight:400;opacity:.7}
 .list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -306,9 +312,11 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;line-height:1.9}
 <div><b>__RANGE__</b><span>时间跨度</span></div>
 </div>
 <input id="q" placeholder="搜索标题…" autocomplete="off">
+<div class="resume hide" id="resume"><a href="#" id="resumeLink"></a><span class="pct" id="resumePct"></span><button type="button" id="resumeClear">清除记录</button></div>
 __ROWS__
 <footer>全文已内嵌在本页，离线也能读。单篇 Markdown 与图片地址分别在 articles/ 和 data/media.json。<br>
-「原文 ↗」跳转微信原页面；按 Esc 或点遮罩关闭阅读器。</footer>
+「原文 ↗」跳转微信原页面；按 Esc 或点遮罩关闭阅读器。<br>
+每篇读到哪儿会存在本机浏览器里，下次打开自动接着读。</footer>
 </div>
 <div class="overlay" id="overlay"><div class="reader" role="dialog" aria-modal="true">
 <div class="rhead">
@@ -348,6 +356,68 @@ __DOCS__
     });
   });
 
+  // ---- 阅读进度：按篇记住滚动位置，关闭 / 刷新 / 隔天回来都能接上 ----
+  const KEY='mengyan.read.v1';
+  const resumeBox=document.getElementById('resume');
+  const resumeLink=document.getElementById('resumeLink');
+  const resumePct=document.getElementById('resumePct');
+  let prog={};
+  try{prog=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(e){prog={};}
+  function pctOf(p){return Math.max(1,Math.min(99,Math.round(p.top/Math.max(1,p.max||1)*100)));}
+  function latest(){
+    let best=null;
+    Object.keys(prog).forEach(k=>{
+      const p=prog[k];
+      if(p&&p.top>0&&p.title&&items.some(x=>+x.dataset.seq===+k)&&(!best||p.ts>(best.p.ts||0)))best={seq:+k,p:p};
+    });
+    return best;
+  }
+  function renderResume(){
+    const b=latest();
+    if(!b){resumeBox.classList.add('hide');return;}
+    resumeLink.textContent='继续阅读《'+b.p.title+'》';
+    resumePct.textContent='已读 '+pctOf(b.p)+'%';
+    resumeBox.dataset.seq=b.seq;
+    resumeBox.classList.remove('hide');
+  }
+  function saveProg(){
+    if(current==null||!overlay.classList.contains('on'))return;
+    const max=rbody.scrollHeight-rbody.clientHeight;
+    if(max<=40)return;                 // 一屏能读完的短文不记
+    const top=rbody.scrollTop;
+    if(top<=2)delete prog[current];    // 回到开头就当没读过
+    else prog[current]={top:top,max:max,ts:Date.now(),title:rtitle.textContent};
+    try{localStorage.setItem(KEY,JSON.stringify(prog));}catch(e){}
+    renderResume();
+  }
+  function applyProg(seq){
+    const p=prog[seq];
+    if(!p||!(p.top>0)){rbody.scrollTop=0;return;}
+    const apply=()=>{
+      if(current!==seq)return;
+      const max=Math.max(0,rbody.scrollHeight-rbody.clientHeight);
+      rbody.scrollTop=Math.min(p.top,max);
+    };
+    apply();
+    requestAnimationFrame(apply);
+  }
+  let saveTimer=null;
+  rbody.addEventListener('scroll',()=>{clearTimeout(saveTimer);saveTimer=setTimeout(saveProg,220);});
+  window.addEventListener('pagehide',saveProg);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)saveProg();});
+  resumeLink.addEventListener('click',e=>{
+    e.preventDefault();
+    const seq=+resumeBox.dataset.seq;
+    if(!seq)return;
+    if(location.hash!=='#doc-'+seq)setUrl(seq,false);
+    openDoc(seq);
+  });
+  document.getElementById('resumeClear').addEventListener('click',()=>{
+    prog={};
+    try{localStorage.removeItem(KEY);}catch(e){}
+    renderResume();
+  });
+
   // 用 History API 改地址栏，不触发浏览器按 hash 定位（那会把列表滚到页首/页尾）
   function setUrl(seq,replace){
     const url=seq==null?base:base+'#doc-'+seq;
@@ -355,6 +425,8 @@ __DOCS__
   }
   function openDoc(seq){
     if(current===seq&&overlay.classList.contains('on'))return;
+    // 切去另一篇之前，先把当前这篇读到哪儿存下来
+    if(overlay.classList.contains('on')&&current!==seq)saveProg();
     const src=document.getElementById('doc-'+seq);
     const item=items.find(x=>+x.dataset.seq===seq);
     if(!src||!item)return;
@@ -370,10 +442,11 @@ __DOCS__
     current=seq;
     overlay.classList.add('on');
     document.body.style.overflow='hidden';
-    rbody.scrollTop=0;
+    applyProg(seq);
     window.scrollTo(0,savedY);
   }
   function closeDoc(){
+    saveProg();
     const wasOpen=overlay.classList.contains('on');
     const y=savedY,seq=current;
     overlay.classList.remove('on');
@@ -426,6 +499,7 @@ __DOCS__
     window.scrollTo(0,0);
     window.addEventListener('load',()=>window.scrollTo(0,0));
   }
+  renderResume();
   sync();
 })();
 </script></body></html>"""
